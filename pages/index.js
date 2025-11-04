@@ -185,12 +185,8 @@ export default function Home() {
       if (running && model && (t - lastInfer) >= inferenceMs) {
         lastInfer = t;
         try {
-          const faces = await model.estimateFaces({
-            input: video,
-            returnTensors: false,
-            flipHorizontal: true, // match mirrored UI
-            predictIrises: false,
-          });
+          // Detector API: estimateFaces(input, { flipHorizontal })
+          const faces = await model.estimateFaces(video, { flipHorizontal: true });
           if (faces && faces[0] && faces[0].keypoints) {
             setLastLandmarks(faces[0].keypoints);
           }
