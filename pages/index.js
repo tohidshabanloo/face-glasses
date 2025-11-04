@@ -22,6 +22,7 @@ export default function Home() {
 
   const [model, setModel] = useState(null);
   const [lastLandmarks, setLastLandmarks] = useState(null);
+  const lastLandmarksRef = useRef(null);
   const [running, setRunning] = useState(false);
 
   // UI state
@@ -29,6 +30,9 @@ export default function Home() {
   const [offsetY, setOffsetY] = useState(0); // px offset down/up
   const [inferenceMs, setInferenceMs] = useState(60); // throttle inference
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const scaleAdjRef = useRef(1);
+  const offsetYRef = useRef(0);
+  const selectedIdxRef = useRef(0);
 
   // Gallery sources: prefer public PNGs; fall back to data URLs if missing
   const dataGlasses = useMemo(() => {
@@ -42,6 +46,7 @@ export default function Home() {
   }, []);
 
   const [images, setImages] = useState([]);
+  const imagesRef = useRef([]);
 
   // Constants for overlay math
   const BASE_EYE_DIST = 160; // baseline eye distance in px relative to video size
@@ -68,7 +73,9 @@ export default function Home() {
         )
       );
       if (!isMounted) return;
-      setImages(results.map((r) => r.img));
+      const imgs = results.map((r) => r.img);
+      setImages(imgs);
+      imagesRef.current = imgs;
     }
     load();
     return () => {
@@ -141,6 +148,12 @@ export default function Home() {
     };
   }, []);
 
+  // Sync refs for fast loop reads without re-binding the loop
+  useEffect(() => { scaleAdjRef.current = scaleAdj; }, [scaleAdj]);
+  useEffect(() => { offsetYRef.current = offsetY; }, [offsetY]);
+  useEffect(() => { selectedIdxRef.current = selectedIdx; }, [selectedIdx]);
+  useEffect(() => { lastLandmarksRef.current = lastLandmarks; }, [lastLandmarks]);
+
   // Start camera on mount
   useEffect(() => {
     let cancelled = false;
@@ -188,22 +201,46 @@ export default function Home() {
           // Detector API: estimateFaces(input, { flipHorizontal })
           const faces = await model.estimateFaces(video, { flipHorizontal: true });
           if (faces && faces[0] && faces[0].keypoints) {
-            setLastLandmarks(faces[0].keypoints);
+            const kps = faces[0].keypoints;
+            lastLandmarksRef.current = kps;
+            setLastLandmarks(kps);
           }
         } catch (e) {
           // swallow transient errors
         }
       }
 
-      // Draw overlay from last landmarks
-      if (lastLandmarks && images[selectedIdx]) {
-        drawGlasses(ctx, lastLandmarks, images[selectedIdx], {
-          baseEyeDist: BASE_EYE_DIST,
-          relWidth: RELATIVE_WIDTH,
-          relHeight: RELATIVE_HEIGHT,
-          scaleAdj,
-          offsetY
-        });
+      // Draw overlay from last landmarks (use refs to avoid re-binding the loop)
+      const kps = lastLandmarksRef.current;
+      const imgs = imagesRef.current;
+      const idx = selectedIdxRef.current;
+      const sAdj = scaleAdjRef.current;
+      const offY = offsetYRef.current;
+      const img = imgs && imgs[idx];
+      if (kps) {
+        if (img && img.naturalWidth > 1 && img.naturalHeight > 1) {
+          drawGlasses(ctx, kps, img, {
+            baseEyeDist: BASE_EYE_DIST,
+            relWidth: RELATIVE_WIDTH,
+            relHeight: RELATIVE_HEIGHT,
+            scaleAdj: sAdj,
+            offsetY: offY
+          });
+        } else {
+          // Debug fallback: draw a simple line between eyes to verify tracking
+          const r = kps[33];
+          const l = kps[263];
+          if (r && l) {
+            ctx.save();
+            ctx.strokeStyle = '#00c2a8';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(r.x, r.y);
+            ctx.lineTo(l.x, l.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
       }
 
       rafId = requestAnimationFrame(loop);
@@ -213,7 +250,7 @@ export default function Home() {
       destroyed = true;
       cancelAnimationFrame(rafId);
     };
-  }, [model, running, inferenceMs, lastLandmarks, images, selectedIdx, scaleAdj, offsetY]);
+  }, [model, running, inferenceMs]);
 
   const handleSwitchCamera = useCallback(async () => {
     // If multiple cameras, toggle by facingMode fallback to specific device
